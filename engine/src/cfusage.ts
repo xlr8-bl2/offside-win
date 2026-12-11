@@ -9,6 +9,7 @@
 
 import { config } from './config.ts';
 import { d1Create } from './d1setup.ts';
+import { select } from './store.d1.ts';
 
 const API = 'https://api.cloudflare.com/client/v4';
 
@@ -96,4 +97,31 @@ export async function cfUsage(): Promise<void> {
     .then((r) => r.json()).catch(() => null) as any;
   const bytes = Number(info?.result?.file_size ?? 0);
   console.log(`\nD1 size: ${(bytes / 1e6).toFixed(0)} MB (free plan: 500 MB a database, ${pct(bytes, FREE.dbBytes)})`);
+
+  await tableSizes();
+}
+
+/**
+ * What each table holds: rows, and the bytes of its values (the sum of
+ * length() over every column, so indexes and page overhead come on top).
+ * Reads every row of every table once. Numbers only.
+ */
+async function tableSizes(): Promise<void> {
+  const tables = await select<{ name: string }>(
+    `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY name`);
+  const out: Array<{ name: string; rows: number; bytes: number }> = [];
+  for (const { name } of tables) {
+    try {
+      const cols = await select<{ name: string }>(`SELECT name FROM pragma_table_info(?)`, [name]);
+      const sum = cols.map((c) => `COALESCE(length("${c.name.replace(/"/g, '""')}"), 0)`).join(' + ') || '0';
+      const [r] = await select<{ n: number; b: number }>(`SELECT COUNT(*) AS n, COALESCE(SUM(${sum}), 0) AS b FROM "${name.replace(/"/g, '""')}"`);
+      out.push({ name, rows: Number(r?.n ?? 0), bytes: Number(r?.b ?? 0) });
+    } catch (err) {
+      console.log(`  ${name}: could not size (${err instanceof Error ? err.message.slice(0, 120) : String(err)})`);
+    }
+  }
+  out.sort((a, b) => b.bytes - a.bytes);
+  const total = out.reduce((t, x) => t + x.bytes, 0);
+  console.log(`\nD1 tables by the size of their values (${(total / 1e6).toFixed(0)} MB in all, before indexes):`);
+  for (const t of out) console.log(`  ${t.name.padEnd(24)} ${String(t.rows).padStart(9)} rows  ${(t.bytes / 1e6).toFixed(1).padStart(7)} MB`);
 }
