@@ -13,7 +13,7 @@
  */
 
 import { chromium } from 'playwright';
-import { kvGetJSON, kvSetJSON } from '../store.ts';
+import { exec, kvGetJSON, kvSetJSON, select } from '../store.ts';
 import { ensureBucket, put } from '../images/store.ts';
 import { renderCard, type CardFixture } from './card.ts';
 // @ts-expect-error -- plain JS modules shared with the site
@@ -36,6 +36,8 @@ export async function syncCards(): Promise<{ seen: number; drawn: number; failed
   // What anyone might share: matches still to come, and ones played in the
   // last two days.
   const fixtures = (board.fixtures ?? []).filter((f) => f.id && f.home && f.away && f.kickoff > now - 48 * 3600);
+
+  await pruneCards(new Set(fixtures.map((f) => String(f.id))), now);
 
   const keys: Record<string, string> = (await kvGetJSON<Record<string, string>>(KV)) ?? {};
   const todo = fixtures
@@ -75,4 +77,24 @@ export async function syncCards(): Promise<{ seen: number; drawn: number; failed
   await kvSetJSON(KV, keys);
   console.log(`cards: drew ${drawn}, ${failed} failed`);
   return { seen: fixtures.length, drawn, failed, kept: Object.keys(keys).length };
+}
+
+/**
+ * Delete the cards of matches that have left the board. They were kept for
+ * ever, and at about 80 KB each they filled the free plan's 500 MB database
+ * (December 2026: 300 MB of pictures, every write refused, the slate stopped).
+ * A link shared long after the match gets the site's own picture instead
+ * (worker/src/seo.ts cardImage). Only cards not touched for three days, so a
+ * match still on the board, or just off it, keeps its card.
+ */
+export async function pruneCards(live: Set<string>, now = Date.now() / 1000): Promise<number> {
+  const old = await select<{ path: string }>(
+    `SELECT path FROM image WHERE path LIKE 'og/%' AND updated_at < ?`, [Math.floor(now - 3 * 86400)]);
+  const gone = old.map((r) => r.path).filter((p) => !live.has(p.replace(/^og\//, '').replace(/\.[a-z]+$/, '')));
+  for (let i = 0; i < gone.length; i += 90) {
+    const chunk = gone.slice(i, i + 90);
+    await exec(`DELETE FROM image WHERE path IN (${chunk.map(() => '?').join(', ')})`, chunk);
+  }
+  console.log(`cards: removed ${gone.length} cards of matches off the board`);
+  return gone.length;
 }

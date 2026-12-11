@@ -614,6 +614,10 @@ CREATE INDEX IF NOT EXISTS pick_created ON pick (created_at);
 -- (worker/src/d1read.ts getPicks); without this they read the whole table.
 CREATE INDEX IF NOT EXISTS pick_kind_kickoff ON pick (kind, kickoff);
 CREATE INDEX IF NOT EXISTS pick_kind_settled ON pick (kind, settled_at, result);
+-- A board's calls by fixture (d1read.ts, the calls for the matches on a page):
+-- with only pick_fixture the planner took pick_kind_* and read every
+-- confident call for each lookup, the biggest reader of the day (December 2026).
+CREATE INDEX IF NOT EXISTS pick_fixture_kind ON pick (fixture_id, kind);
 
 -- A team's later games (getTeam): by either side, not the whole schedule.
 CREATE INDEX IF NOT EXISTS schedule_home_team ON schedule (home_team_id, kickoff);
