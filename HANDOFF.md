@@ -307,7 +307,20 @@ had no `(kind, kickoff)` index. What changed:
 Still open:
 
 - Re-run `cf:usage` after a day to confirm reads are under 5M.
-- The DB is 377 of 500 MB and growing (probably `image`).
+- ~~The DB is 377 of 500 MB and growing (probably `image`).~~ It was, and it filled: see below.
+
+### The database filled up (found 11 December 2026)
+
+From about 6 December every write to D1 failed with `Exceeded maximum DB size`: the slate, settle,
+ratings and the deploy's board check all went red, and the site published nothing for five days.
+`cf:usage` now sizes every table: `image` held 3,648 share cards (`og/<id>.jpg`, about 80 KB each),
+300 of the 500 MB, because the cards run forgot old cards in its manifest but never deleted them.
+Fixed: `pruneCards` (`engine/src/cards/sync.ts`) deletes, on every cards run, the cards untouched
+for three days whose match is off the board (a late share gets `/og.png`). After the first run the
+database was 195 MB. The rest: `fixture` 68 MB, `market_snapshot` 62 MB, `pick` 18 MB, `kv` 11 MB,
+`match_deep` 4 MB. Also new: index `pick_fixture_kind`, because the board's lookup of calls by
+fixture was scanning every confident call and reads were touching the free 5M a day.
+- Re-run `cf:usage` now and then; anything that keeps rows for ever needs a prune like the cards'.
 
 ### Ad test: lead events for Whop Ads (3 November 2026, branch `claude/project-thread-p7u2m5`)
 
